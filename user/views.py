@@ -14,6 +14,8 @@ from menu.models import SysMenu, SysMenuSerializer
 from python222_admin2 import settings
 from role.models import SysRole, SysUserRole
 from user.models import SysUser
+from utils.cache import redis_cache
+import traceback
 
 
 class SysUserSerializer(serializers.ModelSerializer):
@@ -23,8 +25,48 @@ class SysUserSerializer(serializers.ModelSerializer):
 
 
 class LoginView(View):
+    #获取菜单树，若不存在则构建并缓存
+    def get_cached_menu_tree(self,user):
+        cache_key = f"menu_tree:{user.id}"
+        #尝试从缓存中获取
+        cached_menu = redis_cache.get(cache_key)
+        if cached_menu:
+            print(f"缓存命中：{cached_menu[0]}")
+            return cached_menu
+        #缓存未命中，构建菜单树
+        print(f"缓存未命中：构建菜单树")
+        resultMenuList = self.biuldTreeMenu(user)
+        #buildTreeMenu(user) 返回的是 list[SysMenu]，需要先序列化才能放入缓存
+        serialized_menu = [SysMenuSerializer(menu).data for menu in resultMenuList]
+        redis_cache.set(cache_key, serialized_menu, timeout=86400)
+        return serialized_menu
 
-    def biuldTreeMenu(self, sysMenuList):
+
+    def biuldTreeMenu(self, user):
+
+        roleList = SysRole.objects.raw(
+            "SELECT id,name FROM sys_role WHERE id IN (SELECT role_id FROM sys_user_role WHERE user_id = "
+            + str(user.id)
+            + ")"
+        )
+        # print("roleList=", roleList)
+        # 当前用户拥有的角色，逗号隔开
+        roles = ",".join([role.name for role in roleList])
+
+        menuSet: set[SysMenu] = set()
+        for row in roleList:
+            # print(row.id, row.name)
+            menuList = SysMenu.objects.raw(
+                "SELECT * FROM sys_menu WHERE id IN (SELECT menu_id FROM sys_role_menu WHERE role_id = "
+                + str(row.id)
+                + ")"
+            )
+            for row2 in menuList:
+                # print(row2.id,row2.name)
+                menuSet.add(row2)
+        menuList: list[SysMenu] = list(menuSet)  # set转list
+        sysMenuList = sorted(menuList)  # 根据order_num排序
+
         resultMenuList: list[SysMenu] = list()
         for menu in sysMenuList:
             # 寻找子节点
@@ -55,32 +97,39 @@ class LoginView(View):
                 + str(user.id)
                 + ")"
             )
-            print("roleList=", roleList)
+            # print("roleList=", roleList)
             # 当前用户拥有的角色，逗号隔开
             roles = ",".join([role.name for role in roleList])
-
-            menuSet: set[SysMenu] = set()
-            for row in roleList:
-                print(row.id, row.name)
-                menuList = SysMenu.objects.raw(
-                    "SELECT * FROM sys_menu WHERE id IN (SELECT menu_id FROM sys_role_menu WHERE role_id = "
-                    + str(row.id)
-                    + ")"
-                )
-                for row2 in menuList:
-                    # print(row2.id,row2.name)
-                    menuSet.add(row2)
-            menuList: list[SysMenu] = list(menuSet)  # set转list
-            sorted_menuList = sorted(menuList)  # 根据order_num排序
+            #
+            # menuSet: set[SysMenu] = set()
+            # for row in roleList:
+            #     print(row.id, row.name)
+            #     menuList = SysMenu.objects.raw(
+            #         "SELECT * FROM sys_menu WHERE id IN (SELECT menu_id FROM sys_role_menu WHERE role_id = "
+            #         + str(row.id)
+            #         + ")"
+            #     )
+            #     for row2 in menuList:
+            #         # print(row2.id,row2.name)
+            #         menuSet.add(row2)
+            # menuList: list[SysMenu] = list(menuSet)  # set转list
+            # sorted_menuList = sorted(menuList)  # 根据order_num排序
             # 构造菜单树
-            sysMenuList: list[SysMenu] = self.biuldTreeMenu(sorted_menuList)
-            print(sysMenuList)
-            serializersMenuList = list()
-            for sysMenu in sysMenuList:
-                serializersMenuList.append(SysMenuSerializer(sysMenu).data)
+            # sysMenuList: list[SysMenu] = self.biuldTreeMenu(user)
+            #加入缓存逻辑
+            # sysMenuList: list[SysMenu] = self.get_cached_menu_tree(user)
+            #返回已经序列化的字典列表
+            sysMenuList=self.get_cached_menu_tree(user)
+            # print(sysMenuList)
+            #无需for循环序列化
+            serializersMenuList = sysMenuList
+            # serializersMenuList = list()
+            # for sysMenu in sysMenuList:
+            #     serializersMenuList.append(SysMenuSerializer(sysMenu).data)
 
         except Exception as e:
             print(e)
+            print("错误详情：", traceback.format_exc())
             return JsonResponse({"code": 500, "info": "用户名或密码错误！"})
         return JsonResponse(
             {

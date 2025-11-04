@@ -119,6 +119,26 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+#配置Redis缓存
+CACHES = {
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        # Redis 连接地址（格式：redis://[:密码]@主机:端口/数据库编号）
+        "LOCATION": "redis://127.0.0.1:6379/1",  # 用数据库 1 存储缓存，避免与其他数据冲突
+        "OPTIONS": {
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            # 若 Redis 有密码，添加：
+            # "PASSWORD": "your_redis_password",
+        },
+        # 可选：设置默认过期时间（秒），不设置则永不过期
+        "TIMEOUT": 3600  # 1小时，可根据数据特点调整
+    }
+}
+
+# 可选：将 Session 也存到 Redis（提升登录状态性能）
+SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_CACHE_ALIAS = "default"
+
 # Internationalization
 # https://docs.djangoproject.com/en/3.2/topics/i18n/
 
